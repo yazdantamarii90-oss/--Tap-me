@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CMDTerminal</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --text: #00ff00; /* green */
+      --muted: #33aa33;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Consolas, "Courier New", monospace;
+      overflow: hidden;
+    }
+    .window {
+      width: 96vw; height: 92vh; margin: 3vh auto;
+      border: 2px solid #0f0;
+      box-shadow: 0 0 24px rgba(0,255,0,0.2);
+      position: relative; overflow: hidden;
+    }
+    .titlebar {
+      background: #001900;
+      color: var(--text);
+      padding: 6px 10px;
+      font-size: 13px;
+      border-bottom: 1px solid #0f0;
+    }
+    .screen {
+      height: calc(100% - 28px);
+      padding: 10px 12px;
+      overflow: hidden;
+    }
+    .line {
+      white-space: pre-wrap;
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.3;
+    }
+    .prompt { color: var(--text); }
+    .dim { color: var(--muted); }
+    .cursor {
+      display: inline-block; width: 8px; height: 16px; background: var(--text);
+      margin-left: 6px; vertical-align: -2px; animation: blink 1s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+    /* Subtle scan glow */
+    .glow {
+      position: absolute; inset: 28px 0 0 0; pointer-events: none;
+      background: linear-gradient(180deg, rgba(0,255,0,0.04), rgba(0,255,0,0));
+      mix-blend-mode: screen;
+    }
+  </style>
+</head>
+<body>
+  <div class="window">
+    <div class="titlebar">C:\\Windows\\System32\\cmd.exe</div>
+    <div class="screen" id="screen"></div>
+    <div class="glow"></div>
+  </div>
+
+  <script>
+    const screen = document.getElementById('screen');
+
+    // Fast fake CMD commands
+    const commands = [
+      "Microsoft Windows [Version 10.0.22631.###]",
+      "(c) Microsoft Corporation. All rights reserved.",
+      "",
+      "C:\\>color a",
+      "C:\\>title Network Diagnostic",
+      "C:\\>ver",
+      "Microsoft Windows [Version 10.0.22631.###]",
+      "",
+      "C:\\>dir /b",
+      "Program Files",
+      "Users",
+      "Windows",
+      "System32",
+      "Temp",
+      "",
+      "C:\\>ipconfig",
+      "Ethernet adapter Ethernet:",
+      "   Connection-specific DNS Suffix  . : local",
+      "   IPv4 Address. . . . . . . . . . . : 10.31.0.7",
+      "   Subnet Mask . . . . . . . . . . . : 255.255.255.0",
+      "   Default Gateway . . . . . . . . . : 10.31.0.1",
+      "",
+      "C:\\>ping isfahan.local -n 3",
+      "Pinging isfahan.local [10.31.0.1] with 32 bytes of data:",
+      "Reply from 10.31.0.1: bytes=32 time=23ms TTL=64",
+      "Reply from 10.31.0.1: bytes=32 time=21ms TTL=64",
+      "Reply from 10.31.0.1: bytes=32 time=22ms TTL=64",
+      "Ping statistics for 10.31.0.1:",
+      "    Packets: Sent = 3, Received = 3, Lost = 0 (0% loss)",
+      "Approximate round trip times in milli-seconds:",
+      "    Minimum = 21ms, Maximum = 23ms, Average = 22ms",
+      "",
+      "C:\\>netstat -ano | find \"443\"",
+      "  TCP    10.31.0.7:55839   10.31.0.9:443      ESTABLISHED     4216",
+      "",
+      "C:\\>tasklist | find \"chrome\"",
+      "chrome.exe                   4216 Console                    1    231,456 K",
+      "",
+      "C:\\>tracert -d 8.8.8.8",
+      "  1    10 ms    12 ms     11 ms  10.31.0.1",
+      "  2    18 ms    17 ms     19 ms  172.16.12.1",
+      "  3    28 ms    25 ms     26 ms  8.8.8.8",
+      "",
+      "C:\\>powershell -c Get-Date",
+      new Date().toString(),
+      "",
+      "C:\\>type nul > log.txt & echo OK",
+      "OK",
+      "",
+      "C:\\>for /l %i in (1,1,12) do @echo processing line %i",
+      ...Array.from({length:12}, (_,i)=>`processing line ${i+1}`),
+      "",
+      "C:\\>cls",
+      // After cls, we'll inject a header and keep streaming random lines to simulate speed
+    ];
+
+    // Random fast lines generator (visual only)
+    function randomFastLines() {
+      const verbs = ["loading", "parsing", "writing", "reading", "hashing", "checking", "mapping", "alloc", "flush"];
+      const objs  = ["registry", "cache", "socket", "frame", "route", "table", "index", "buffer", "stream"];
+      const nums  = () => Math.floor(Math.random()*9999).toString().padStart(4, "0");
+      const ms    = () => (10 + Math.floor(Math.random()*40)) + "ms";
+      return `C:\\> ${verbs[Math.floor(Math.random()*verbs.length)]} ${objs[Math.floor(Math.random()*objs.length)]} #${nums()} … ${ms()}`;
+    }
+
+    // Typing/printing engine — fast, auto, loop
+    let idx = 0;
+    let loopPhase = 0; // 0: initial script, 1: fast stream
+    let buffer = [];
+
+    function printLine(text, withCursor=false) {
+      const line = document.createElement('div');
+      line.className = 'line';
+      line.innerHTML = text + (withCursor ? "<span class='cursor'></span>" : "");
+      screen.appendChild(line);
+      screen.scrollTop = screen.scrollHeight;
+      // remove cursor shortly to feel like type completed
+      if (withCursor) {
+        setTimeout(() => {
+          const cur = line.querySelector('.cursor');
+          if (cur) cur.remove();
+        }, 120);
+      }
+      // prevent infinite DOM growth
+      if (screen.children.length > 600) {
+        for (let i = 0; i < 200; i++) {
+          if (screen.firstChild) screen.removeChild(screen.firstChild);
+        }
+      }
+    }
+
+    function tick() {
+      if (loopPhase === 0) {
+        // print initial scripted CMD lines quickly
+        const step = commands[idx++];
+        if (step === undefined) {
+          loopPhase = 1;
+          printLine("C:\\>cls");
+          // clear visible area by removing all nodes and show header
+          screen.innerHTML = "";
+          printLine("Microsoft Windows [Version 10.0.22631.###]");
+          printLine("(c) Microsoft Corporation. All rights reserved.");
+          printLine("");
+          printLine("C:\\>mode con: cols=120 lines=300");
+          printLine("");
+        } else {
+          const text = typeof step === "function" ? step() : step;
+          printLine(text, true);
+        }
+        setTimeout(tick, 60); // fast speed for initial block
+      } else {
+        // continuous fast stream
+        const burst = 8; // lines per cycle for speed
+        for (let i = 0; i < burst; i++) {
+          printLine(randomFastLines());
+        }
+        // occasionally show familiar commands for realism
+        const r = Math.random();
+        if (r < 0.08) printLine("C:\\>dir /b");
+        if (r < 0.05) printLine("C:\\>echo pinging… & ping -n 1 8.8.8.8");
+        if (r < 0.03) printLine("C:\\>type log.txt");
+        setTimeout(tick, 120); // control overall speed
+      }
+    }
+
+    // Auto start, no key press needed, loops forever
+    tick();
+  </script>
+</body>
+</html>
